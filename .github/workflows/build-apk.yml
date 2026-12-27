@@ -87,6 +87,31 @@ jobs:
         with:
           cache-cleanup: on-success
 
+      - name: Prepare google-services.json
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -s app/google-services.json ]; then
+            echo "app/google-services.json ditemukan di repository."
+          elif [ -n "${GOOGLE_SERVICES_JSON:-}" ]; then
+            echo "Menulis app/google-services.json dari GitHub Secret GOOGLE_SERVICES_JSON..."
+            TRIMMED="$(printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '\r\n[:space:]')"
+            if printf '%s' "$TRIMMED" | grep -q '^{'; then
+              printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            else
+              printf '%s' "$TRIMMED" | base64 -d > app/google-services.json
+            fi
+          else
+            echo "::warning::app/google-services.json tidak ditemukan di repo maupun Secret GOOGLE_SERVICES_JSON. APK tetap akan dibuat, namun Login Google dan sinkronisasi Firestore memerlukan file tersebut."
+            {
+              echo "### Catatan Firebase (Penting)"
+              echo "File \`app/google-services.json\` belum tersedia di repository GitHub maupun Secret \`GOOGLE_SERVICES_JSON\`."
+              echo "APK tetap terbuild, tetapi agar Login Google dan Firestore aktif, tambahkan file \`app/google-services.json\` ke folder \`app/\` di GitHub (atau simpan isinya ke **Settings -> Secrets and variables -> Actions -> GOOGLE_SERVICES_JSON**), lalu push / jalankan ulang workflow."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Prepare debug keystore
         shell: bash
         run: |
