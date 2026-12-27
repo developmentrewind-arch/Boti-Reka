@@ -16,30 +16,96 @@ concurrency:
 jobs:
   build-and-release:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Set up Android SDK (API 37.0)
+        shell: bash
+        run: |
+          set -euo pipefail
 
-      - name: Accept Android SDK licenses
-        run: yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "$SDK_DIR" ]; then
+            SDK_DIR="$HOME/android-sdk"
+            mkdir -p "$SDK_DIR"
+          fi
 
-      - name: Setup Gradle
+          SDKMANAGER=""
+          for candidate in \
+            "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" \
+            "$SDK_DIR"/cmdline-tools/*/bin/sdkmanager \
+            "$(command -v sdkmanager 2>/dev/null || true)"; do
+            if [ -n "$candidate" ] && [ -x "$candidate" ]; then
+              SDKMANAGER="$candidate"
+              break
+            fi
+          done
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "cmdline-tools tidak ditemukan, mengunduh Android command-line tools resmi..."
+            CMDLINE_ZIP="$RUNNER_TEMP/commandlinetools-linux.zip"
+            curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o "$CMDLINE_ZIP"
+            mkdir -p "$SDK_DIR/cmdline-tools"
+            rm -rf "$RUNNER_TEMP/cmdline-extract" "$SDK_DIR/cmdline-tools/latest"
+            unzip -q "$CMDLINE_ZIP" -d "$RUNNER_TEMP/cmdline-extract"
+            mv "$RUNNER_TEMP/cmdline-extract/cmdline-tools" "$SDK_DIR/cmdline-tools/latest"
+            chmod +x "$SDK_DIR/cmdline-tools/latest/bin/"*
+            SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+          fi
+
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "$SDK_DIR/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$SDK_DIR/platform-tools" >> "$GITHUB_PATH"
+          echo "Menggunakan sdkmanager: $SDKMANAGER"
+
+          # Hindari SIGPIPE exit code dari `yes` saat pipefail aktif
+          set +o pipefail
+          yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses >/dev/null 2>&1 || true
+          set -o pipefail
+
+          echo "Memasang platform-tools, platforms;android-37.0, dan build-tools;37.0.0..."
+          "$SDKMANAGER" --sdk_root="$SDK_DIR" "platform-tools" || true
+          if ! "$SDKMANAGER" --sdk_root="$SDK_DIR" "platforms;android-37.0"; then
+            echo "platforms;android-37.0 gagal, mencoba platforms;android-37..."
+            "$SDKMANAGER" --sdk_root="$SDK_DIR" "platforms;android-37" || {
+              echo "Daftar paket android-37 yang tersedia:"
+              "$SDKMANAGER" --sdk_root="$SDK_DIR" --list | grep -i "android-37" || true
+              exit 1
+            }
+          fi
+          "$SDKMANAGER" --sdk_root="$SDK_DIR" "build-tools;37.0.0" || true
+
+          echo "Isi $SDK_DIR/platforms:"
+          ls -la "$SDK_DIR/platforms"
+          echo "Isi $SDK_DIR/build-tools:"
+          ls -la "$SDK_DIR/build-tools"
+
+      - name: Setup Gradle cache
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-home-cache-cleanup: true
 
       - name: Prepare debug keystore
+        shell: bash
         run: |
+          set -euo pipefail
+          rm -f debug.keystore
           if [ -s debug.keystore.base64 ]; then
             echo "Decoding debug.keystore.base64 (matches Firebase SHA-1)..."
-            base64 -d debug.keystore.base64 > debug.keystore
+            if ! tr -d '\r\n[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore; then
+              echo "Peringatan: gagal decode debug.keystore.base64, membuat fallback keystore."
+              rm -f debug.keystore
+            fi
           fi
           if [ ! -s debug.keystore ]; then
             echo "Generating fallback debug.keystore..."
@@ -56,15 +122,38 @@ jobs:
           keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E "SHA1:|SHA256:" || true
 
       - name: Build BotKu Debug APK
+        shell: bash
         run: |
-          chmod +x gradlew
-          ./gradlew :app:assembleDebug --no-daemon
+          set -euo pipefail
+          java -version
+          ls -la gradlew gradle/wrapper/ || true
+          if [ -f gradlew ] && [ -s gradle/wrapper/gradle-wrapper.jar ]; then
+            sed -i 's/\r$//' gradlew
+            chmod +x gradlew
+            ./gradlew :app:assembleDebug --no-daemon --stacktrace -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
+          else
+            echo "Wrapper tidak lengkap, mengunduh Gradle 9.3.1 sementara..."
+            curl -fsSL "https://services.gradle.org/distributions/gradle-9.3.1-bin.zip" -o "$RUNNER_TEMP/gradle-9.3.1-bin.zip"
+            unzip -q "$RUNNER_TEMP/gradle-9.3.1-bin.zip" -d "$RUNNER_TEMP"
+            "$RUNNER_TEMP/gradle-9.3.1/bin/gradle" :app:assembleDebug --no-daemon --stacktrace -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
+          fi
+          ls -lh app/build/outputs/apk/debug/app-debug.apk
+          cp app/build/outputs/apk/debug/app-debug.apk BotKu.apk
+
+      - name: Upload BotKu APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BotKu-APK
+          path: BotKu.apk
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Publish APK to GitHub Releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk BotKu.apk
+          set -euo pipefail
           TAG="latest"
           TITLE="BotKu (Build #${{ github.run_number }})"
           NOTES="Build otomatis #${{ github.run_number }} dari commit \`${GITHUB_SHA::7}\`. Unduh file **BotKu.apk** di bawah lalu langsung install di ponsel Android Anda."
