@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Rule
 import androidx.compose.material.icons.outlined.Settings
@@ -23,7 +22,6 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -60,7 +58,6 @@ import com.example.ui.BotKuViewModel
 import com.example.ui.ConfigScreen
 import com.example.ui.HomeScreen
 import com.example.ui.RulesScreen
-import com.example.ui.TermuxExportScreen
 import com.example.ui.theme.BotKuTheme
 
 class MainActivity : ComponentActivity() {
@@ -114,11 +111,7 @@ private fun BotKuMainShell() {
     }
 
     var currentTab by rememberSaveable { mutableStateOf(BotTab.HOME) }
-    var showTermuxExport by rememberSaveable { mutableStateOf(false) }
-
-    if (showTermuxExport) {
-        BackHandler { showTermuxExport = false }
-    } else if (currentTab != BotTab.HOME) {
+    if (currentTab != BotTab.HOME) {
         BackHandler { currentTab = BotTab.HOME }
     }
 
@@ -133,25 +126,12 @@ private fun BotKuMainShell() {
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
                 TopAppBar(
-                    navigationIcon = {
-                        if (showTermuxExport) {
-                            IconButton(
-                                onClick = { showTermuxExport = false },
-                                modifier = Modifier.testTag("back_from_termux_button"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                    contentDescription = "Kembali ke Setelan",
-                                )
-                            }
-                        }
-                    },
                     title = {
                         Text(
-                            text = when {
-                                showTermuxExport -> "Mode Lanjutan (Termux)"
-                                currentTab == BotTab.HOME -> stringResource(R.string.app_name)
-                                else -> stringResource(currentTab.titleRes)
+                            text = if (currentTab == BotTab.HOME) {
+                                stringResource(R.string.app_name)
+                            } else {
+                                stringResource(currentTab.titleRes)
                             },
                             style = MaterialTheme.typography.headlineMedium,
                         )
@@ -163,7 +143,7 @@ private fun BotKuMainShell() {
                 )
             },
             bottomBar = {
-                if (!useRail && !showTermuxExport) {
+                if (!useRail) {
                     NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
                         BotTab.entries.forEach { tab ->
                             val selected = currentTab == tab
@@ -189,7 +169,7 @@ private fun BotKuMainShell() {
                     .fillMaxSize()
                     .padding(innerPadding),
             ) {
-                if (useRail && !showTermuxExport) {
+                if (useRail) {
                     NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
                         BotTab.entries.forEach { tab ->
                             val selected = currentTab == tab
@@ -212,51 +192,42 @@ private fun BotKuMainShell() {
                 Box(modifier = Modifier.weight(1f)) {
                     val isInitialLoading = configState is UiState.Loading && rulesState is UiState.Loading
 
-                    when {
-                        showTermuxExport -> {
-                            TermuxExportScreen(
+                    if (isInitialLoading) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator()
+                        }
+                    } else {
+                        when (currentTab) {
+                            BotTab.HOME -> HomeScreen(
                                 config = currentConfig,
                                 rules = currentRules,
+                                logs = activityLogs,
+                                onToggleAutoReply = { enabled ->
+                                    viewModel.toggleAutoReply(enabled, currentConfig)
+                                },
+                                onSelectPresetMode = { mode ->
+                                    viewModel.selectPresetMode(mode, currentConfig)
+                                },
+                                onClearLogs = viewModel::clearActivityLogs,
+                                onNavigateToConfig = { currentTab = BotTab.CONFIG },
                             )
-                        }
 
-                        isInitialLoading -> {
-                            Box(
-                                modifier = Modifier.fillMaxSize(),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                CircularProgressIndicator()
-                            }
-                        }
+                            BotTab.RULES -> RulesScreen(
+                                config = currentConfig,
+                                rules = currentRules,
+                                onSaveRule = viewModel::saveRule,
+                                onToggleRule = viewModel::toggleRule,
+                                onDeleteRule = viewModel::deleteRule,
+                                onAddStarterTemplates = viewModel::addStarterTemplates,
+                            )
 
-                        else -> {
-                            when (currentTab) {
-                                BotTab.HOME -> HomeScreen(
-                                    config = currentConfig,
-                                    rules = currentRules,
-                                    logs = activityLogs,
-                                    onToggleAutoReply = { enabled ->
-                                        viewModel.toggleAutoReply(enabled, currentConfig)
-                                    },
-                                    onClearLogs = viewModel::clearActivityLogs,
-                                    onNavigateToRules = { currentTab = BotTab.RULES },
-                                )
-
-                                BotTab.RULES -> RulesScreen(
-                                    config = currentConfig,
-                                    rules = currentRules,
-                                    onSaveRule = viewModel::saveRule,
-                                    onToggleRule = viewModel::toggleRule,
-                                    onDeleteRule = viewModel::deleteRule,
-                                    onAddStarterTemplates = viewModel::addStarterTemplates,
-                                )
-
-                                BotTab.CONFIG -> ConfigScreen(
-                                    config = currentConfig,
-                                    onSaveConfig = viewModel::saveConfig,
-                                    onOpenAdvancedTermux = { showTermuxExport = true },
-                                )
-                            }
+                            BotTab.CONFIG -> ConfigScreen(
+                                config = currentConfig,
+                                onSaveConfig = viewModel::saveConfig,
+                            )
                         }
                     }
                 }

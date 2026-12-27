@@ -11,6 +11,8 @@ import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,22 +28,25 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PowerSettingsNew
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -68,6 +73,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.data.BotActivityLog
 import com.example.data.BotConfig
+import com.example.data.BotPresetMode
 import com.example.data.BotRule
 import com.example.service.WhatsAppBotListenerService
 import java.text.SimpleDateFormat
@@ -80,8 +86,9 @@ fun HomeScreen(
     rules: List<BotRule>,
     logs: List<BotActivityLog>,
     onToggleAutoReply: (Boolean) -> Unit,
+    onSelectPresetMode: (BotPresetMode) -> Unit,
     onClearLogs: () -> Unit,
-    onNavigateToRules: () -> Unit,
+    onNavigateToConfig: () -> Unit,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -90,6 +97,7 @@ fun HomeScreen(
     var ignoringBattery by remember { mutableStateOf(isIgnoringBatteryOptimizations(context)) }
     var waInstalled by remember { mutableStateOf(isPackageInstalled(context, "com.whatsapp")) }
     var wabInstalled by remember { mutableStateOf(isPackageInstalled(context, "com.whatsapp.w4b")) }
+    var showReplyTester by remember { mutableStateOf(false) }
 
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
@@ -99,17 +107,16 @@ fun HomeScreen(
                 ignoringBattery = isIgnoringBatteryOptimizations(context)
                 waInstalled = isPackageInstalled(context, "com.whatsapp")
                 wabInstalled = isPackageInstalled(context, "com.whatsapp.w4b")
-                if (nowEnabled) {
-                    requestListenerRebind(context)
-                }
+                if (nowEnabled) requestListenerRebind(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val isLive = listenerEnabled && config.autoReplyEnabled
-    val activeRuleCount = rules.count { it.enabled }
+    val withinSchedule = config.isWithinSchedule()
+    val isLive = listenerEnabled && config.autoReplyEnabled && withinSchedule
+    val anyWaInstalled = waInstalled || wabInstalled
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -122,7 +129,7 @@ fun HomeScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // 1-Tap Automatic Bot Hero Card
+            // Hero Status Card
             item {
                 Card(
                     shape = RoundedCornerShape(24.dp),
@@ -151,7 +158,7 @@ fun HomeScreen(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(50.dp)
+                                        .size(48.dp)
                                         .clip(CircleShape)
                                         .background(
                                             if (isLive) {
@@ -174,15 +181,16 @@ fun HomeScreen(
                                         } else {
                                             MaterialTheme.colorScheme.onSurfaceVariant
                                         },
-                                        modifier = Modifier.size(26.dp),
+                                        modifier = Modifier.size(24.dp),
                                     )
                                 }
                                 Column {
                                     Text(
                                         text = when {
-                                            isLive -> "Berjalan Otomatis"
-                                            !listenerEnabled -> "Tinggal 1 Langkah"
-                                            else -> "Bot Dijeda"
+                                            isLive -> "Bot Aktif"
+                                            !listenerEnabled -> "Perlu Izin Notifikasi"
+                                            !config.autoReplyEnabled -> "Bot Dijeda"
+                                            else -> "Di Luar Jadwal"
                                         },
                                         style = MaterialTheme.typography.titleLarge,
                                         color = if (isLive) {
@@ -193,9 +201,12 @@ fun HomeScreen(
                                     )
                                     Text(
                                         text = when {
-                                            isLive && config.replyAllEnabled -> "Mode Balas Semua • Siap membalas setiap chat"
-                                            isLive -> "Mode Kata Kunci • Siap membalas WhatsApp"
-                                            else -> "Tanpa Termux • Tidak perlu skrip"
+                                            !withinSchedule && config.scheduleEnabled ->
+                                                "Jadwal aktif: ${config.scheduleLabel()}"
+                                            config.replyAllEnabled ->
+                                                "Mode ${config.parsedPreset.label} • Jeda ${config.cooldownSeconds}d"
+                                            else ->
+                                                "Mode Kata Kunci • ${rules.count { it.enabled }} aktif"
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = if (isLive) {
@@ -213,52 +224,29 @@ fun HomeScreen(
                             )
                         }
 
-                        // Primary 1-tap activation CTA when notification permission is missing
                         AnimatedVisibility(visible = !listenerEnabled) {
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.tertiaryContainer,
-                                modifier = Modifier.fillMaxWidth(),
+                            Button(
+                                onClick = { openNotificationAccessSettings(context) },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                                    .testTag("open_notification_access_button"),
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    Text(
-                                        text = "Aktifkan sakelar \"BotKu Auto-Reply WhatsApp\" sekali saja, lalu kembali ke sini. Bot akan langsung bekerja otomatis dengan balasan bawaan.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                    )
-                                    Button(
-                                        onClick = { openNotificationAccessSettings(context) },
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(50.dp)
-                                            .testTag("open_notification_access_button"),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.PowerSettingsNew,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text("Aktifkan Balas Otomatis")
-                                    }
-                                }
+                                Icon(
+                                    imageVector = Icons.Rounded.PowerSettingsNew,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Aktifkan Akses Notifikasi")
                             }
                         }
 
-                        // Real metrics row
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            MetricPill(
-                                label = "Balasan Aktif",
-                                value = "$activeRuleCount",
-                                modifier = Modifier.weight(1f),
-                            )
                             MetricPill(
                                 label = "Terkirim",
                                 value = "${logs.count { it.succeeded }}",
@@ -269,47 +257,17 @@ fun HomeScreen(
                                 value = "${config.cooldownSeconds}d",
                                 modifier = Modifier.weight(1f),
                             )
-                        }
-
-                        // Optional 1-tap battery hint only when permission is granted but battery still optimizes app
-                        AnimatedVisibility(visible = listenerEnabled && !ignoringBattery) {
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.BatterySaver,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                    Text(
-                                        text = "Agar bot tetap aktif saat layar mati, izinkan \"Tidak dibatasi\" di pengaturan baterai.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    FilledTonalButton(
-                                        onClick = { openBatterySettings(context) },
-                                        shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier.testTag("open_battery_settings_button"),
-                                    ) {
-                                        Text("Atur", maxLines = 1)
-                                    }
-                                }
-                            }
+                            MetricPill(
+                                label = "Dikecualikan",
+                                value = "${config.excludedContacts.size}",
+                                modifier = Modifier.weight(1f),
+                            )
                         }
                     }
                 }
             }
 
-            // Simple 2-button quick actions
+            // Quick Mode Preset Switcher
             item {
                 Card(
                     shape = RoundedCornerShape(20.dp),
@@ -318,53 +276,71 @@ fun HomeScreen(
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
+                        Text(
+                            text = "Mode Cepat",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            StatusBadge(
-                                title = "WhatsApp",
-                                ok = waInstalled,
-                                modifier = Modifier.weight(1f),
-                            )
-                            StatusBadge(
-                                title = "WA Bisnis",
-                                ok = wabInstalled,
-                                modifier = Modifier.weight(1f),
-                            )
-                            StatusBadge(
-                                title = "Baterai Bebas",
-                                ok = ignoringBattery,
-                                modifier = Modifier.weight(1f),
-                            )
+                            BotPresetMode.entries.forEach { mode ->
+                                FilterChip(
+                                    selected = config.parsedPreset == mode,
+                                    onClick = { onSelectPresetMode(mode) },
+                                    label = { Text(mode.label, maxLines = 1) },
+                                    modifier = Modifier.testTag("preset_chip_${mode.key}"),
+                                )
+                            }
+                        }
+                        if (config.replyAllEnabled) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    text = config.defaultReply,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                )
+                            }
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             FilledTonalButton(
-                                onClick = { openWhatsAppTest(context, config.nomorBot) },
+                                onClick = { showReplyTester = true },
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .testTag("test_whatsapp_button"),
+                                    .height(48.dp)
+                                    .testTag("open_reply_tester_button"),
                             ) {
                                 Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                    imageVector = Icons.Rounded.PlayArrow,
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp),
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Buka WA", maxLines = 1)
+                                Text("Tes Balasan", maxLines = 1)
                             }
                             OutlinedButton(
-                                onClick = onNavigateToRules,
+                                onClick = onNavigateToConfig,
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .testTag("edit_rules_quick_button"),
+                                    .height(48.dp)
+                                    .testTag("quick_open_config_button"),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Tune,
@@ -372,24 +348,99 @@ fun HomeScreen(
                                     modifier = Modifier.size(18.dp),
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Ubah Balasan", maxLines = 1)
+                                Text("Atur Pesan", maxLines = 1)
                             }
                         }
                     }
                 }
             }
 
-            // Real Activity Log Header
+            // Diagnostic Permissions Checklist
+            item {
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = "Cek Izin & Kesiapan",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(bottom = 6.dp),
+                        )
+                        DiagnosticRow(
+                            title = "Akses Notifikasi BotKu",
+                            subtitle = if (listenerEnabled) "Aktif" else "Ketuk untuk mengaktifkan",
+                            ok = listenerEnabled,
+                            onClick = { openNotificationAccessSettings(context) },
+                            testTag = "diag_notification_row",
+                        )
+                        DiagnosticRow(
+                            title = "Baterai Tidak Dibatasi",
+                            subtitle = if (ignoringBattery) "Aktif (tahan layar mati)" else "Ketuk agar tidak dimatikan sistem",
+                            ok = ignoringBattery,
+                            onClick = { openBatterySettings(context) },
+                            testTag = "diag_battery_row",
+                        )
+                        DiagnosticRow(
+                            title = "WhatsApp / WA Bisnis",
+                            subtitle = when {
+                                waInstalled && wabInstalled -> "WhatsApp & WA Bisnis terpasang"
+                                waInstalled -> "WhatsApp terpasang"
+                                wabInstalled -> "WA Bisnis terpasang"
+                                else -> "Belum terpasang di HP ini"
+                            },
+                            ok = anyWaInstalled,
+                            onClick = if (anyWaInstalled) ({ openWhatsApp(context) }) else null,
+                            testTag = "diag_whatsapp_row",
+                        )
+                        if (config.scheduleEnabled) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Schedule,
+                                    contentDescription = null,
+                                    tint = if (withinSchedule) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Jadwal Otomatis (${config.scheduleLabel()})",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = if (withinSchedule) "Sedang dalam jam aktif" else "Menunggu jam aktif",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Activity Log Header
             item {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 6.dp),
+                        .padding(top = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = "Balasan Otomatis Terkirim",
+                        text = "Riwayat Balasan",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onBackground,
                     )
@@ -418,23 +469,17 @@ fun HomeScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(24.dp),
+                                .padding(20.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.NotificationsActive,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
-                                modifier = Modifier.size(34.dp),
-                            )
                             Text(
-                                text = "Menunggu pesan WhatsApp masuk",
+                                text = "Belum ada pesan yang dibalas",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
-                                text = "Cukup kirim kata \"menu\" atau \"halo\" dari nomor WhatsApp lain ke HP ini — bot akan otomatis membalas dan mencatat riwayat aslinya di sini.",
+                                text = "Pastikan izin aktif, lalu kirim chat dari nomor WhatsApp lain (tutup layar chat pengirim di HP ini) atau coba tombol Tes Balasan.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -450,6 +495,14 @@ fun HomeScreen(
             item { Spacer(modifier = Modifier.height(12.dp)) }
         }
     }
+
+    if (showReplyTester) {
+        ReplyTesterSheet(
+            config = config,
+            rules = rules,
+            onDismiss = { showReplyTester = false },
+        )
+    }
 }
 
 @Composable
@@ -463,10 +516,7 @@ private fun MetricPill(
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.8f),
         modifier = modifier,
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            horizontalAlignment = Alignment.Start,
-        ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
             Text(
                 text = value,
                 style = MaterialTheme.typography.titleLarge,
@@ -484,41 +534,52 @@ private fun MetricPill(
 }
 
 @Composable
-private fun StatusBadge(
+private fun DiagnosticRow(
     title: String,
+    subtitle: String,
     ok: Boolean,
-    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)?,
+    testTag: String,
 ) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = if (ok) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerHigh
-        },
-        modifier = modifier,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            Icon(
-                imageVector = if (ok) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
-                contentDescription = null,
-                tint = if (ok) {
-                    MaterialTheme.colorScheme.primary
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(onClick = onClick)
                 } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                modifier = Modifier.size(16.dp),
+                    Modifier
+                }
             )
+            .padding(vertical = 10.dp, horizontal = 4.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(
+            imageVector = if (ok) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
+            contentDescription = if (ok) "Siap" else "Belum siap",
+            tint = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+            modifier = Modifier.size(20.dp),
+        )
+        Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (onClick != null) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
@@ -611,7 +672,7 @@ private fun requestListenerRebind(context: Context) {
             ComponentName(context, WhatsAppBotListenerService::class.java)
         )
     } catch (_: Exception) {
-        // Safe fallback if system disallows immediate rebind
+        // Ignore if system disallows immediate rebind
     }
 }
 
@@ -660,37 +721,19 @@ private fun openBatterySettings(context: Context) {
         try {
             context.startActivity(fallback)
         } catch (_: Exception) {
-            // No settings screen available
+            // Ignore if unavailable
         }
     }
 }
 
-private fun openWhatsAppTest(context: Context, nomorBot: String) {
-    val cleanPhone = BotConfig.sanitizePhone(nomorBot)
-    val uri = if (cleanPhone.length >= 10) {
-        Uri.parse("https://wa.me/$cleanPhone?text=menu")
-    } else {
-        null
-    }
+private fun openWhatsApp(context: Context) {
+    val launch = context.packageManager.getLaunchIntentForPackage("com.whatsapp")
+        ?: context.packageManager.getLaunchIntentForPackage("com.whatsapp.w4b")
     try {
-        if (uri != null) {
-            context.startActivity(Intent(Intent.ACTION_VIEW, uri).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            })
-        } else {
-            val launch = context.packageManager.getLaunchIntentForPackage("com.whatsapp")
-                ?: context.packageManager.getLaunchIntentForPackage("com.whatsapp.w4b")
-            if (launch != null) {
-                context.startActivity(launch)
-            } else {
-                context.startActivity(
-                    Intent(Intent.ACTION_VIEW, Uri.parse("https://www.whatsapp.com/download")).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                )
-            }
+        if (launch != null) {
+            context.startActivity(launch)
         }
     } catch (_: Exception) {
-        // Ignore if no handler available
+        // Ignore if unavailable
     }
 }

@@ -90,6 +90,23 @@ fun RulesScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (config.replyAllEnabled) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "Saat ini Mode ${config.parsedPreset.label} sedang aktif (balas semua chat). Ganti ke Mode \"Kata Kunci\" di Beranda agar daftar aturan di bawah digunakan.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.padding(14.dp),
+                        )
+                    }
+                }
+            }
+
             // Live menu preview derived strictly from the user's real saved rules
             item {
                 Card(

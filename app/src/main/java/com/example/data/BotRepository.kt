@@ -6,7 +6,7 @@ import java.util.UUID
 
 /**
  * Local-first repository backed directly by BotRuntimeStore so BotKu works
- * immediately on device with zero login, zero Firebase config, and zero network needed.
+ * immediately on device with zero login and zero network required.
  */
 class BotRepository(
     private val appContext: Context,
@@ -39,6 +39,24 @@ class BotRepository(
     fun setAutoReplyEnabled(enabled: Boolean, currentConfig: BotConfig): Result<Unit> =
         saveConfig(currentConfig.copy(autoReplyEnabled = enabled))
 
+    fun applyPresetMode(mode: BotPresetMode, currentConfig: BotConfig): Result<Unit> {
+        val updated = if (mode.usesReplyAll) {
+            currentConfig.copy(
+                activePreset = mode.key,
+                replyAllEnabled = true,
+                defaultReply = mode.defaultMessage,
+                autoReplyEnabled = true,
+            )
+        } else {
+            currentConfig.copy(
+                activePreset = mode.key,
+                replyAllEnabled = false,
+                autoReplyEnabled = true,
+            )
+        }
+        return saveConfig(updated)
+    }
+
     fun saveRule(rule: BotRule): Result<Unit> = runCatching {
         val cleanTrigger = rule.trigger.trim().lowercase().take(60)
         val cleanReply = rule.replyText.trim().take(1000)
@@ -48,7 +66,6 @@ class BotRepository(
         val current = BotRuntimeStore.loadRules(appContext).toMutableList()
         val normalized = rule.copy(
             id = rule.id.ifBlank { UUID.randomUUID().toString() },
-            userId = "local",
             trigger = cleanTrigger,
             buttonLabel = rule.buttonLabel.trim().ifBlank {
                 cleanTrigger.replaceFirstChar { it.uppercase() }

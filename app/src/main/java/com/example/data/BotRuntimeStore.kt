@@ -12,7 +12,7 @@ import java.util.UUID
 /**
  * Local persistent store & instant in-memory cache shared between the UI and
  * the background Android NotificationListenerService. Works 100% offline with
- * zero login, zero Firebase setup, and zero disk reads per notification.
+ * zero login and zero disk reads per notification.
  */
 object BotRuntimeStore {
     private const val PREFS_NAME = "botku_runtime_prefs"
@@ -67,22 +67,27 @@ object BotRuntimeStore {
         val p = prefs(context)
         if (p.getBoolean(KEY_STARTER_SEEDED, false)) return false
 
-        val hasConfig = p.contains(KEY_CONFIG)
-        if (!hasConfig) {
-            val defaultConfig = BotConfig(
-                botName = "BotKu WA",
-                welcome = "Halo! Terima kasih sudah menghubungi. Balas angka atau ketik kata kunci di bawah:",
-                helpText = "Ketik *menu* kapan saja untuk melihat daftar pilihan otomatis.",
-                tombol = true,
-                teksCadangan = true,
-                autoReplyEnabled = true,
-                replyAllEnabled = true,
-                defaultReply = BotConfig.DEFAULT_OFFLINE_REPLY,
-                replyInGroups = false,
-                cooldownSeconds = 3L,
-                updatedAt = System.currentTimeMillis(),
+        if (!p.contains(KEY_CONFIG)) {
+            saveConfig(
+                context,
+                BotConfig(
+                    botName = "BotKu WA",
+                    welcome = "Halo! Terima kasih sudah menghubungi. Balas angka atau ketik kata kunci di bawah:",
+                    helpText = "Ketik *menu* kapan saja untuk melihat daftar pilihan otomatis.",
+                    autoReplyEnabled = true,
+                    replyAllEnabled = true,
+                    activePreset = BotPresetMode.OFFLINE.key,
+                    defaultReply = BotConfig.DEFAULT_OFFLINE_REPLY,
+                    replyInGroups = false,
+                    cooldownSeconds = 3L,
+                    scheduleEnabled = false,
+                    scheduleStartHour = 21,
+                    scheduleStartMinute = 0,
+                    scheduleEndHour = 7,
+                    scheduleEndMinute = 0,
+                    excludedContacts = emptyList(),
+                ),
             )
-            saveConfig(context, defaultConfig)
         }
 
         if (cachedRules.isNullOrEmpty()) {
@@ -123,35 +128,48 @@ object BotRuntimeStore {
     }
 
     fun saveConfig(context: Context, config: BotConfig) {
+        val cleanExcluded = config.excludedContacts
+            .map { it.trim().take(60) }
+            .filter { it.isNotEmpty() }
+            .distinctBy { it.lowercase() }
+            .take(100)
         val stamped = config.copy(
             id = "local",
-            userId = "local",
             botName = config.botName.trim().ifBlank { "BotKu WA" }.take(60),
-            nomorBot = BotConfig.sanitizePhone(config.nomorBot),
-            ownerNumber = BotConfig.sanitizePhone(config.ownerNumber),
-            adminWa = BotConfig.sanitizePhone(config.adminWa),
             welcome = config.welcome.trim().take(500),
             helpText = config.helpText.trim().take(500),
+            activePreset = BotPresetMode.fromKey(config.activePreset, config.replyAllEnabled).key,
             defaultReply = config.defaultReply.trim().take(1000).ifBlank { BotConfig.DEFAULT_OFFLINE_REPLY },
             cooldownSeconds = config.cooldownSeconds.coerceIn(1L, 60L),
+            scheduleStartHour = config.scheduleStartHour.coerceIn(0, 23),
+            scheduleStartMinute = config.scheduleStartMinute.coerceIn(0, 59),
+            scheduleEndHour = config.scheduleEndHour.coerceIn(0, 23),
+            scheduleEndMinute = config.scheduleEndMinute.coerceIn(0, 59),
+            excludedContacts = cleanExcluded,
             updatedAt = System.currentTimeMillis(),
         )
         cachedConfig = stamped
         _configFlow.value = stamped
+
+        val excludedArr = JSONArray().apply {
+            cleanExcluded.forEach { put(it) }
+        }
         val json = JSONObject().apply {
             put("botName", stamped.botName)
-            put("nomorBot", stamped.nomorBot)
-            put("ownerNumber", stamped.ownerNumber)
-            put("adminWa", stamped.adminWa)
             put("welcome", stamped.welcome)
             put("helpText", stamped.helpText)
-            put("tombol", stamped.tombol)
-            put("teksCadangan", stamped.teksCadangan)
             put("autoReplyEnabled", stamped.autoReplyEnabled)
             put("replyAllEnabled", stamped.replyAllEnabled)
+            put("activePreset", stamped.activePreset)
             put("defaultReply", stamped.defaultReply)
             put("replyInGroups", stamped.replyInGroups)
             put("cooldownSeconds", stamped.cooldownSeconds)
+            put("scheduleEnabled", stamped.scheduleEnabled)
+            put("scheduleStartHour", stamped.scheduleStartHour)
+            put("scheduleStartMinute", stamped.scheduleStartMinute)
+            put("scheduleEndHour", stamped.scheduleEndHour)
+            put("scheduleEndMinute", stamped.scheduleEndMinute)
+            put("excludedContacts", excludedArr)
             put("updatedAt", stamped.updatedAt)
         }
         prefs(context).edit().putString(KEY_CONFIG, json.toString()).apply()
@@ -171,21 +189,33 @@ object BotRuntimeStore {
         val raw = prefs(context).getString(KEY_CONFIG, null) ?: return BotConfig()
         return try {
             val json = JSONObject(raw)
+            val replyAll = json.optBoolean("replyAllEnabled", true)
+            val excludedArr = json.optJSONArray("excludedContacts")
+            val excluded = buildList {
+                if (excludedArr != null) {
+                    for (i in 0 until excludedArr.length()) {
+                        val name = excludedArr.optString(i, "").trim()
+                        if (name.isNotEmpty()) add(name)
+                    }
+                }
+            }
             BotConfig(
                 botName = json.optString("botName", "BotKu WA"),
-                nomorBot = json.optString("nomorBot", ""),
-                ownerNumber = json.optString("ownerNumber", ""),
-                adminWa = json.optString("adminWa", ""),
-                welcome = json.optString("welcome", "Halo! Selamat datang di bot WhatsApp kami. Balas angka atau ketik kata kunci."),
+                welcome = json.optString("welcome", "Halo! Selamat datang. Balas angka atau ketik kata kunci di bawah:"),
                 helpText = json.optString("helpText", "Ketik *menu* untuk melihat daftar perintah."),
-                tombol = json.optBoolean("tombol", true),
-                teksCadangan = json.optBoolean("teksCadangan", true),
                 autoReplyEnabled = json.optBoolean("autoReplyEnabled", true),
-                replyAllEnabled = json.optBoolean("replyAllEnabled", true),
+                replyAllEnabled = replyAll,
+                activePreset = BotPresetMode.fromKey(json.optString("activePreset", ""), replyAll).key,
                 defaultReply = json.optString("defaultReply", BotConfig.DEFAULT_OFFLINE_REPLY)
                     .ifBlank { BotConfig.DEFAULT_OFFLINE_REPLY },
                 replyInGroups = json.optBoolean("replyInGroups", false),
                 cooldownSeconds = json.optLong("cooldownSeconds", 3L).coerceIn(1L, 60L),
+                scheduleEnabled = json.optBoolean("scheduleEnabled", false),
+                scheduleStartHour = json.optInt("scheduleStartHour", 21).coerceIn(0, 23),
+                scheduleStartMinute = json.optInt("scheduleStartMinute", 0).coerceIn(0, 59),
+                scheduleEndHour = json.optInt("scheduleEndHour", 7).coerceIn(0, 23),
+                scheduleEndMinute = json.optInt("scheduleEndMinute", 0).coerceIn(0, 59),
+                excludedContacts = excluded,
                 updatedAt = json.optLong("updatedAt", 0L),
             )
         } catch (_: Exception) {
