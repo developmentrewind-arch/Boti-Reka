@@ -29,11 +29,16 @@ data class BotConfig(
     val tombol: Boolean = true,
     val teksCadangan: Boolean = true,
     val autoReplyEnabled: Boolean = true,
+    val replyAllEnabled: Boolean = true,
+    val defaultReply: String = DEFAULT_OFFLINE_REPLY,
     val replyInGroups: Boolean = false,
     val cooldownSeconds: Long = 3L,
     val updatedAt: Long = 0L,
 ) {
     companion object {
+        const val DEFAULT_OFFLINE_REPLY =
+            "Admin sedang offline, silahkan beritahu apa yang dapat saya bantu untuk anda"
+
         fun sanitizePhone(input: String): String {
             val digits = input.filter { it.isDigit() }
             if (digits.isEmpty()) return ""

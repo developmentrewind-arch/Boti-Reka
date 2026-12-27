@@ -192,10 +192,10 @@ fun HomeScreen(
                                         },
                                     )
                                     Text(
-                                        text = if (isLive) {
-                                            "Tanpa Termux • Siap membalas WhatsApp"
-                                        } else {
-                                            "Tanpa Termux • Tidak perlu skrip"
+                                        text = when {
+                                            isLive && config.replyAllEnabled -> "Mode Balas Semua • Siap membalas setiap chat"
+                                            isLive -> "Mode Kata Kunci • Siap membalas WhatsApp"
+                                            else -> "Tanpa Termux • Tidak perlu skrip"
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = if (isLive) {

@@ -188,6 +188,13 @@ class WhatsAppBotListenerService : NotificationListenerService() {
         rules: List<BotRule>,
         now: Long,
     ): ReplyMatch? {
+        if (config.replyAllEnabled && config.defaultReply.isNotBlank()) {
+            return ReplyMatch(
+                replyText = config.defaultReply.trim(),
+                label = "Balas Semua",
+            )
+        }
+
         val clean = rawText.trim().lowercase()
         val menuRules = rules.filter { it.parsedMatchType == MatchType.MENU }
 

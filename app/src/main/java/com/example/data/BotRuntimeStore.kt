@@ -76,6 +76,8 @@ object BotRuntimeStore {
                 tombol = true,
                 teksCadangan = true,
                 autoReplyEnabled = true,
+                replyAllEnabled = true,
+                defaultReply = BotConfig.DEFAULT_OFFLINE_REPLY,
                 replyInGroups = false,
                 cooldownSeconds = 3L,
                 updatedAt = System.currentTimeMillis(),
@@ -130,6 +132,7 @@ object BotRuntimeStore {
             adminWa = BotConfig.sanitizePhone(config.adminWa),
             welcome = config.welcome.trim().take(500),
             helpText = config.helpText.trim().take(500),
+            defaultReply = config.defaultReply.trim().take(1000).ifBlank { BotConfig.DEFAULT_OFFLINE_REPLY },
             cooldownSeconds = config.cooldownSeconds.coerceIn(1L, 60L),
             updatedAt = System.currentTimeMillis(),
         )
@@ -145,6 +148,8 @@ object BotRuntimeStore {
             put("tombol", stamped.tombol)
             put("teksCadangan", stamped.teksCadangan)
             put("autoReplyEnabled", stamped.autoReplyEnabled)
+            put("replyAllEnabled", stamped.replyAllEnabled)
+            put("defaultReply", stamped.defaultReply)
             put("replyInGroups", stamped.replyInGroups)
             put("cooldownSeconds", stamped.cooldownSeconds)
             put("updatedAt", stamped.updatedAt)
@@ -176,6 +181,9 @@ object BotRuntimeStore {
                 tombol = json.optBoolean("tombol", true),
                 teksCadangan = json.optBoolean("teksCadangan", true),
                 autoReplyEnabled = json.optBoolean("autoReplyEnabled", true),
+                replyAllEnabled = json.optBoolean("replyAllEnabled", true),
+                defaultReply = json.optString("defaultReply", BotConfig.DEFAULT_OFFLINE_REPLY)
+                    .ifBlank { BotConfig.DEFAULT_OFFLINE_REPLY },
                 replyInGroups = json.optBoolean("replyInGroups", false),
                 cooldownSeconds = json.optLong("cooldownSeconds", 3L).coerceIn(1L, 60L),
                 updatedAt = json.optLong("updatedAt", 0L),

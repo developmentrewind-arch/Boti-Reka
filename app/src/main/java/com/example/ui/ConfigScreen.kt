@@ -58,6 +58,8 @@ fun ConfigScreen(
     var helpText by remember { mutableStateOf(config.helpText) }
     var tombol by remember { mutableStateOf(config.tombol) }
     var teksCadangan by remember { mutableStateOf(config.teksCadangan) }
+    var replyAllEnabled by remember { mutableStateOf(config.replyAllEnabled) }
+    var defaultReply by remember { mutableStateOf(config.defaultReply) }
     var replyInGroups by remember { mutableStateOf(config.replyInGroups) }
     var cooldown by remember { mutableFloatStateOf(config.cooldownSeconds.toFloat().coerceIn(1f, 60f)) }
 
@@ -70,6 +72,8 @@ fun ConfigScreen(
         helpText = config.helpText
         tombol = config.tombol
         teksCadangan = config.teksCadangan
+        replyAllEnabled = config.replyAllEnabled
+        defaultReply = config.defaultReply
         replyInGroups = config.replyInGroups
         cooldown = config.cooldownSeconds.toFloat().coerceIn(1f, 60f)
     }
@@ -191,6 +195,24 @@ fun ConfigScreen(
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         SwitchRow(
+                            title = "Balas semua chat masuk",
+                            subtitle = "Jika aktif, setiap pesan masuk langsung dibalas dengan pesan otomatis di bawah.",
+                            checked = replyAllEnabled,
+                            onCheckedChange = { replyAllEnabled = it },
+                        )
+                        if (replyAllEnabled) {
+                            OutlinedTextField(
+                                value = defaultReply,
+                                onValueChange = { if (it.length <= 1000) defaultReply = it },
+                                label = { Text("Pesan balasan untuk semua chat") },
+                                minLines = 2,
+                                maxLines = 4,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("config_default_reply_input"),
+                            )
+                        }
+                        SwitchRow(
                             title = "Balas pesan di Grup WhatsApp",
                             subtitle = "Secara default dimatikan agar grup tidak penuh balasan otomatis.",
                             checked = replyInGroups,
@@ -247,6 +269,8 @@ fun ConfigScreen(
                                 helpText = helpText.trim(),
                                 tombol = tombol,
                                 teksCadangan = teksCadangan,
+                                replyAllEnabled = replyAllEnabled,
+                                defaultReply = defaultReply.trim().ifBlank { BotConfig.DEFAULT_OFFLINE_REPLY },
                                 replyInGroups = replyInGroups,
                                 cooldownSeconds = cooldown.roundToLong().coerceIn(1L, 60L),
                             )

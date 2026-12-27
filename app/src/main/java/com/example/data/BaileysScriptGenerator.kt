@@ -46,6 +46,8 @@ object BaileysScriptGenerator {
                 nomorBot: '${jsEscape(botNum)}',
                 tombol: ${config.tombol},
                 teksCadangan: ${config.teksCadangan},
+                replyAllEnabled: ${config.replyAllEnabled},
+                defaultReply: '${jsEscape(config.defaultReply.ifBlank { BotConfig.DEFAULT_OFFLINE_REPLY })}',
                 replyInGroups: ${config.replyInGroups},
                 cooldownSeconds: ${config.cooldownSeconds.coerceIn(1L, 60L)},
               },
@@ -138,6 +140,9 @@ object BaileysScriptGenerator {
                 },
                 async text(uid, name, raw) {
                   if (!checkCooldown(uid)) return null;
+                  if (setting.whatsapp?.replyAllEnabled && setting.whatsapp?.defaultReply) {
+                    return { text: setting.whatsapp.defaultReply, buttons: [] };
+                  }
                   const clean = raw.trim().toLowerCase();
                   if (['menu', 'start', 'halo', 'hi', 'p'].includes(clean)) {
                     return menuScreen(name);
@@ -401,35 +406,37 @@ object BaileysScriptGenerator {
         val setting = generateSettingJs(config)
         val core = generateCoreJs(config, rules)
         val index = generateIndexJs()
-        return """
-            #!/data/data/com.termux/files/usr/bin/bash
-            set -e
-            echo "==> Menyiapkan BotKu di Termux..."
-            pkg update -y && pkg install nodejs-lts -y
-            mkdir -p ~/bot-wa/lib
-            cd ~/bot-wa
-
-            cat << 'BOTKU_EOF_PKG' > package.json
-            $pkg
-            BOTKU_EOF_PKG
-
-            cat << 'BOTKU_EOF_SETTING' > setting.js
-            $setting
-            BOTKU_EOF_SETTING
-
-            cat << 'BOTKU_EOF_CORE' > lib/core.js
-            $core
-            BOTKU_EOF_CORE
-
-            cat << 'BOTKU_EOF_INDEX' > index.js
-            $index
-            BOTKU_EOF_INDEX
-
-            echo "==> Mengunduh library Baileys..."
-            npm install
-            echo "==> Menyalakan BotKu..."
-            npm start
-        """.trimIndent()
+        return buildString {
+            appendLine("#!/data/data/com.termux/files/usr/bin/bash")
+            appendLine("set -e")
+            appendLine("echo \"==> Menyiapkan BotKu di Termux...\"")
+            appendLine("if ! command -v node >/dev/null 2>&1; then")
+            appendLine("  pkg update -y && pkg install nodejs-lts -y")
+            appendLine("fi")
+            appendLine("mkdir -p ~/bot-wa/lib")
+            appendLine("cd ~/bot-wa")
+            appendLine()
+            appendLine("cat <<'BOTKU_EOF_PKG' > package.json")
+            appendLine(pkg)
+            appendLine("BOTKU_EOF_PKG")
+            appendLine()
+            appendLine("cat <<'BOTKU_EOF_SETTING' > setting.js")
+            appendLine(setting)
+            appendLine("BOTKU_EOF_SETTING")
+            appendLine()
+            appendLine("cat <<'BOTKU_EOF_CORE' > lib/core.js")
+            appendLine(core)
+            appendLine("BOTKU_EOF_CORE")
+            appendLine()
+            appendLine("cat <<'BOTKU_EOF_INDEX' > index.js")
+            appendLine(index)
+            appendLine("BOTKU_EOF_INDEX")
+            appendLine()
+            appendLine("echo \"==> Mengunduh library Baileys...\"")
+            appendLine("npm install")
+            appendLine("echo \"==> Menyalakan BotKu...\"")
+            appendLine("npm start")
+        }
     }
 
     private fun jsEscape(value: String): String = value
