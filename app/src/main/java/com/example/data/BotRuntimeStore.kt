@@ -10,16 +10,23 @@ import org.json.JSONObject
 import java.util.UUID
 
 /**
- * Local runtime cache bridging Firestore config/rules with the background
- * Android NotificationListenerService. Keeps config, rules, and logs in memory
- * so incoming WhatsApp notifications trigger zero disk reads or JSON parsing.
+ * Local persistent store & instant in-memory cache shared between the UI and
+ * the background Android NotificationListenerService. Works 100% offline with
+ * zero login, zero Firebase setup, and zero disk reads per notification.
  */
 object BotRuntimeStore {
     private const val PREFS_NAME = "botku_runtime_prefs"
     private const val KEY_CONFIG = "runtime_config_json"
     private const val KEY_RULES = "runtime_rules_json"
     private const val KEY_LOGS = "runtime_activity_logs_json"
+    private const val KEY_STARTER_SEEDED = "local_starter_seeded"
     private const val MAX_LOGS = 80
+
+    private val _configFlow = MutableStateFlow(BotConfig())
+    val configFlow: StateFlow<BotConfig> = _configFlow.asStateFlow()
+
+    private val _rulesFlow = MutableStateFlow<List<BotRule>>(emptyList())
+    val rulesFlow: StateFlow<List<BotRule>> = _rulesFlow.asStateFlow()
 
     private val _logsFlow = MutableStateFlow<List<BotActivityLog>>(emptyList())
     val logsFlow: StateFlow<List<BotActivityLog>> = _logsFlow.asStateFlow()
@@ -38,32 +45,109 @@ object BotRuntimeStore {
 
     @Synchronized
     fun ensureLoaded(context: Context) {
+        if (cachedConfig == null) {
+            val loaded = readConfigInternal(context)
+            cachedConfig = loaded
+            _configFlow.value = loaded
+        }
+        if (cachedRules == null) {
+            val loaded = readRulesInternal(context)
+            cachedRules = loaded
+            _rulesFlow.value = loaded
+        }
         if (!logsLoaded) {
             _logsFlow.value = readLogsInternal(context)
             logsLoaded = true
         }
-        if (cachedConfig == null) {
-            cachedConfig = readConfigInternal(context)
+    }
+
+    @Synchronized
+    fun ensureDefaultSetup(context: Context): Boolean {
+        ensureLoaded(context)
+        val p = prefs(context)
+        if (p.getBoolean(KEY_STARTER_SEEDED, false)) return false
+
+        val hasConfig = p.contains(KEY_CONFIG)
+        if (!hasConfig) {
+            val defaultConfig = BotConfig(
+                botName = "BotKu WA",
+                welcome = "Halo! Terima kasih sudah menghubungi. Balas angka atau ketik kata kunci di bawah:",
+                helpText = "Ketik *menu* kapan saja untuk melihat daftar pilihan otomatis.",
+                tombol = true,
+                teksCadangan = true,
+                autoReplyEnabled = true,
+                replyInGroups = false,
+                cooldownSeconds = 3L,
+                updatedAt = System.currentTimeMillis(),
+            )
+            saveConfig(context, defaultConfig)
         }
-        if (cachedRules == null) {
-            cachedRules = readRulesInternal(context)
+
+        if (cachedRules.isNullOrEmpty()) {
+            val starters = listOf(
+                BotRule(
+                    id = UUID.randomUUID().toString(),
+                    trigger = "info",
+                    buttonLabel = "Info Layanan",
+                    replyText = "Halo! Pesan Anda diterima otomatis. Admin akan segera menindaklanjuti jika diperlukan.",
+                    matchType = MatchType.MENU.key,
+                    enabled = true,
+                    sortOrder = 0L,
+                ),
+                BotRule(
+                    id = UUID.randomUUID().toString(),
+                    trigger = "jam",
+                    buttonLabel = "Jam Buka",
+                    replyText = "Layanan kami aktif setiap hari pukul 08.00 - 21.00 WIB.",
+                    matchType = MatchType.MENU.key,
+                    enabled = true,
+                    sortOrder = 1L,
+                ),
+                BotRule(
+                    id = UUID.randomUUID().toString(),
+                    trigger = "harga",
+                    buttonLabel = "Tanya Harga",
+                    replyText = "Silakan kirim detail barang/layanan yang Anda cari agar kami bisa segera kirimkan daftar harga.",
+                    matchType = MatchType.CONTAINS.key,
+                    enabled = true,
+                    sortOrder = 2L,
+                ),
+            )
+            saveRules(context, starters)
         }
+
+        p.edit().putBoolean(KEY_STARTER_SEEDED, true).apply()
+        return true
     }
 
     fun saveConfig(context: Context, config: BotConfig) {
-        cachedConfig = config
+        val stamped = config.copy(
+            id = "local",
+            userId = "local",
+            botName = config.botName.trim().ifBlank { "BotKu WA" }.take(60),
+            nomorBot = BotConfig.sanitizePhone(config.nomorBot),
+            ownerNumber = BotConfig.sanitizePhone(config.ownerNumber),
+            adminWa = BotConfig.sanitizePhone(config.adminWa),
+            welcome = config.welcome.trim().take(500),
+            helpText = config.helpText.trim().take(500),
+            cooldownSeconds = config.cooldownSeconds.coerceIn(1L, 60L),
+            updatedAt = System.currentTimeMillis(),
+        )
+        cachedConfig = stamped
+        _configFlow.value = stamped
         val json = JSONObject().apply {
-            put("botName", config.botName)
-            put("nomorBot", config.nomorBot)
-            put("ownerNumber", config.ownerNumber)
-            put("adminWa", config.adminWa)
-            put("welcome", config.welcome)
-            put("helpText", config.helpText)
-            put("tombol", config.tombol)
-            put("teksCadangan", config.teksCadangan)
-            put("autoReplyEnabled", config.autoReplyEnabled)
-            put("replyInGroups", config.replyInGroups)
-            put("cooldownSeconds", config.cooldownSeconds)
+            put("botName", stamped.botName)
+            put("nomorBot", stamped.nomorBot)
+            put("ownerNumber", stamped.ownerNumber)
+            put("adminWa", stamped.adminWa)
+            put("welcome", stamped.welcome)
+            put("helpText", stamped.helpText)
+            put("tombol", stamped.tombol)
+            put("teksCadangan", stamped.teksCadangan)
+            put("autoReplyEnabled", stamped.autoReplyEnabled)
+            put("replyInGroups", stamped.replyInGroups)
+            put("cooldownSeconds", stamped.cooldownSeconds)
+            put("updatedAt", stamped.updatedAt)
         }
         prefs(context).edit().putString(KEY_CONFIG, json.toString()).apply()
     }
@@ -71,7 +155,10 @@ object BotRuntimeStore {
     fun loadConfig(context: Context): BotConfig {
         cachedConfig?.let { return it }
         return synchronized(this) {
-            cachedConfig ?: readConfigInternal(context).also { cachedConfig = it }
+            cachedConfig ?: readConfigInternal(context).also {
+                cachedConfig = it
+                _configFlow.value = it
+            }
         }
     }
 
@@ -84,13 +171,14 @@ object BotRuntimeStore {
                 nomorBot = json.optString("nomorBot", ""),
                 ownerNumber = json.optString("ownerNumber", ""),
                 adminWa = json.optString("adminWa", ""),
-                welcome = json.optString("welcome", ""),
-                helpText = json.optString("helpText", ""),
+                welcome = json.optString("welcome", "Halo! Selamat datang di bot WhatsApp kami. Balas angka atau ketik kata kunci."),
+                helpText = json.optString("helpText", "Ketik *menu* untuk melihat daftar perintah."),
                 tombol = json.optBoolean("tombol", true),
                 teksCadangan = json.optBoolean("teksCadangan", true),
-                autoReplyEnabled = json.optBoolean("autoReplyEnabled", false),
+                autoReplyEnabled = json.optBoolean("autoReplyEnabled", true),
                 replyInGroups = json.optBoolean("replyInGroups", false),
                 cooldownSeconds = json.optLong("cooldownSeconds", 3L).coerceIn(1L, 60L),
+                updatedAt = json.optLong("updatedAt", 0L),
             )
         } catch (_: Exception) {
             BotConfig()
@@ -100,6 +188,7 @@ object BotRuntimeStore {
     fun saveRules(context: Context, rules: List<BotRule>) {
         val sorted = rules.sortedBy { it.sortOrder }
         cachedRules = sorted
+        _rulesFlow.value = sorted
         val arr = JSONArray()
         sorted.forEach { rule ->
             arr.put(
@@ -120,7 +209,10 @@ object BotRuntimeStore {
     fun loadRules(context: Context): List<BotRule> {
         cachedRules?.let { return it }
         return synchronized(this) {
-            cachedRules ?: readRulesInternal(context).also { cachedRules = it }
+            cachedRules ?: readRulesInternal(context).also {
+                cachedRules = it
+                _rulesFlow.value = it
+            }
         }
     }
 
@@ -133,7 +225,7 @@ object BotRuntimeStore {
                     val obj = arr.getJSONObject(i)
                     add(
                         BotRule(
-                            id = obj.optString("id", ""),
+                            id = obj.optString("id", UUID.randomUUID().toString()),
                             trigger = obj.optString("trigger", ""),
                             buttonLabel = obj.optString("buttonLabel", ""),
                             replyText = obj.optString("replyText", ""),
@@ -185,16 +277,6 @@ object BotRuntimeStore {
         prefs(context).edit().remove(KEY_LOGS).apply()
         _logsFlow.value = emptyList()
         logsLoaded = true
-    }
-
-    @Synchronized
-    fun clearSessionCache(context: Context) {
-        cachedConfig = null
-        cachedRules = null
-        prefs(context).edit()
-            .remove(KEY_CONFIG)
-            .remove(KEY_RULES)
-            .apply()
     }
 
     private fun readLogsInternal(context: Context): List<BotActivityLog> {

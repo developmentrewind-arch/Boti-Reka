@@ -1,12 +1,5 @@
 package com.example.data
 
-import androidx.annotation.Keep
-import com.google.firebase.Timestamp
-import com.google.firebase.firestore.DocumentId
-import com.google.firebase.firestore.FieldValue
-import com.google.firebase.firestore.IgnoreExtraProperties
-import com.google.firebase.firestore.ServerTimestamp
-
 enum class MatchType(val key: String, val label: String) {
     MENU("menu", "Menu & Tombol"),
     EXACT("exact", "Cocok Persis"),
@@ -24,11 +17,9 @@ sealed interface UiState<out T> {
     data class Error(val message: String) : UiState<Nothing>
 }
 
-@Keep
-@IgnoreExtraProperties
 data class BotConfig(
-    @DocumentId val id: String = "",
-    val userId: String = "",
+    val id: String = "local",
+    val userId: String = "local",
     val botName: String = "BotKu WA",
     val nomorBot: String = "",
     val ownerNumber: String = "",
@@ -37,52 +28,11 @@ data class BotConfig(
     val helpText: String = "Ketik *menu* untuk melihat daftar perintah.",
     val tombol: Boolean = true,
     val teksCadangan: Boolean = true,
-    val autoReplyEnabled: Boolean = false,
+    val autoReplyEnabled: Boolean = true,
     val replyInGroups: Boolean = false,
     val cooldownSeconds: Long = 3L,
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null,
+    val updatedAt: Long = 0L,
 ) {
-    fun toCreateMap(uid: String): Map<String, Any> {
-        val raw = mutableMapOf<String, Any?>(
-            "userId" to uid,
-            "botName" to botName.trim().ifBlank { "BotKu WA" }.take(60),
-            "nomorBot" to sanitizePhone(nomorBot),
-            "ownerNumber" to sanitizePhone(ownerNumber),
-            "adminWa" to sanitizePhone(adminWa),
-            "welcome" to welcome.trim().take(500),
-            "helpText" to helpText.trim().take(500),
-            "tombol" to tombol,
-            "teksCadangan" to teksCadangan,
-            "autoReplyEnabled" to autoReplyEnabled,
-            "replyInGroups" to replyInGroups,
-            "cooldownSeconds" to cooldownSeconds.coerceIn(1L, 60L),
-            "createdAt" to FieldValue.serverTimestamp(),
-            "updatedAt" to FieldValue.serverTimestamp(),
-        )
-        @Suppress("UNCHECKED_CAST")
-        return raw.filterValues { it != null } as Map<String, Any>
-    }
-
-    fun toUpdateMap(): Map<String, Any> {
-        val raw = mutableMapOf<String, Any?>(
-            "botName" to botName.trim().ifBlank { "BotKu WA" }.take(60),
-            "nomorBot" to sanitizePhone(nomorBot),
-            "ownerNumber" to sanitizePhone(ownerNumber),
-            "adminWa" to sanitizePhone(adminWa),
-            "welcome" to welcome.trim().take(500),
-            "helpText" to helpText.trim().take(500),
-            "tombol" to tombol,
-            "teksCadangan" to teksCadangan,
-            "autoReplyEnabled" to autoReplyEnabled,
-            "replyInGroups" to replyInGroups,
-            "cooldownSeconds" to cooldownSeconds.coerceIn(1L, 60L),
-            "updatedAt" to FieldValue.serverTimestamp(),
-        )
-        @Suppress("UNCHECKED_CAST")
-        return raw.filterValues { it != null } as Map<String, Any>
-    }
-
     companion object {
         fun sanitizePhone(input: String): String {
             val digits = input.filter { it.isDigit() }
@@ -96,52 +46,18 @@ data class BotConfig(
     }
 }
 
-@Keep
-@IgnoreExtraProperties
 data class BotRule(
-    @DocumentId val id: String = "",
-    val userId: String = "",
+    val id: String = "",
+    val userId: String = "local",
     val trigger: String = "",
     val buttonLabel: String = "",
     val replyText: String = "",
     val matchType: String = MatchType.MENU.key,
     val enabled: Boolean = true,
     val sortOrder: Long = 0L,
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
     val parsedMatchType: MatchType
         get() = MatchType.fromKey(matchType)
-
-    fun toCreateMap(uid: String): Map<String, Any> {
-        val cleanTrigger = trigger.trim().lowercase().take(60)
-        val cleanLabel = buttonLabel.trim().ifBlank { cleanTrigger.replaceFirstChar { it.uppercase() } }.take(30)
-        return mapOf(
-            "userId" to uid,
-            "trigger" to cleanTrigger,
-            "buttonLabel" to cleanLabel,
-            "replyText" to replyText.trim().take(1000),
-            "matchType" to parsedMatchType.key,
-            "enabled" to enabled,
-            "sortOrder" to sortOrder.coerceIn(0L, 999L),
-            "createdAt" to FieldValue.serverTimestamp(),
-            "updatedAt" to FieldValue.serverTimestamp(),
-        )
-    }
-
-    fun toUpdateMap(): Map<String, Any> {
-        val cleanTrigger = trigger.trim().lowercase().take(60)
-        val cleanLabel = buttonLabel.trim().ifBlank { cleanTrigger.replaceFirstChar { it.uppercase() } }.take(30)
-        return mapOf(
-            "trigger" to cleanTrigger,
-            "buttonLabel" to cleanLabel,
-            "replyText" to replyText.trim().take(1000),
-            "matchType" to parsedMatchType.key,
-            "enabled" to enabled,
-            "sortOrder" to sortOrder.coerceIn(0L, 999L),
-            "updatedAt" to FieldValue.serverTimestamp(),
-        )
-    }
 }
 
 data class BotActivityLog(

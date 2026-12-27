@@ -17,7 +17,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -48,10 +47,8 @@ import kotlin.math.roundToLong
 @Composable
 fun ConfigScreen(
     config: BotConfig,
-    userEmail: String?,
     onSaveConfig: (BotConfig) -> Unit,
     onOpenAdvancedTermux: () -> Unit,
-    onSignOut: () -> Unit,
 ) {
     var botName by remember { mutableStateOf(config.botName) }
     var nomorBot by remember { mutableStateOf(config.nomorBot) }
@@ -310,32 +307,6 @@ fun ConfigScreen(
                             Text("Buka")
                         }
                     }
-                }
-            }
-
-            item {
-                OutlinedButton(
-                    onClick = onSignOut,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("sign_out_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.Logout,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = if (!userEmail.isNullOrBlank()) {
-                            "Keluar ($userEmail)"
-                        } else {
-                            "Keluar Akun"
-                        },
-                        maxLines = 1,
-                    )
                 }
             }
 
