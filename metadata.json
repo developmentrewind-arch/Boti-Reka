@@ -1,0 +1,6 @@
+{
+  "name": "BotKu",
+  "description": "Buat, uji coba, dan jalankan bot WhatsApp simpel langsung dari ponsel Anda dengan generator skrip Termux otomatis.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

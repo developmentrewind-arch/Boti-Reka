@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">BotKu</string>
+    <string name="listener_service_label">BotKu Auto-Reply WhatsApp</string>
+    <string name="auth_title">BotKu untuk WhatsApp</string>
+    <string name="auth_subtitle">Cukup masuk dan aktifkan satu izin — bot langsung membalas WhatsApp &amp; WA Bisnis secara otomatis tanpa Termux atau skrip rumit.</string>
+    <string name="auth_button_google">Masuk dengan Google</string>
+    <string name="nav_home">Beranda</string>
+    <string name="nav_rules">Aturan</string>
+    <string name="nav_config">Setelan</string>
+    <string name="nav_termux">Termux</string>
+    <string name="hero_content_desc">Ilustrasi asisten bot WhatsApp BotKu</string>
+</resources>

@@ -1,0 +1,131 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidBotConfig(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.botName is string && data.botName.size() >= 1 && data.botName.size() <= 60 &&
+             isValidOptionalString(data, 'nomorBot', 20) &&
+             isValidOptionalString(data, 'ownerNumber', 20) &&
+             isValidOptionalString(data, 'adminWa', 20) &&
+             isValidOptionalString(data, 'welcome', 500) &&
+             isValidOptionalString(data, 'helpText', 500) &&
+             data.tombol is bool &&
+             data.teksCadangan is bool &&
+             data.autoReplyEnabled is bool &&
+             data.replyInGroups is bool &&
+             data.cooldownSeconds is int && data.cooldownSeconds >= 1 && data.cooldownSeconds <= 60 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidBotRule(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.trigger is string && data.trigger.size() >= 1 && data.trigger.size() <= 60 &&
+             data.buttonLabel is string && data.buttonLabel.size() >= 1 && data.buttonLabel.size() <= 30 &&
+             data.replyText is string && data.replyText.size() >= 1 && data.replyText.size() <= 1000 &&
+             data.matchType in ['exact', 'contains', 'menu'] &&
+             data.enabled is bool &&
+             data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 999 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // Per-user bot configuration (strict owner isolation; PII phone numbers isolated)
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'botName', 'tombol', 'teksCadangan',
+                         'autoReplyEnabled', 'replyInGroups', 'cooldownSeconds',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'botName', 'nomorBot', 'ownerNumber', 'adminWa',
+                         'welcome', 'helpText', 'tombol', 'teksCadangan',
+                         'autoReplyEnabled', 'replyInGroups', 'cooldownSeconds',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidBotConfig(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidBotConfig(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'botName', 'nomorBot', 'ownerNumber', 'adminWa',
+                         'welcome', 'helpText', 'tombol', 'teksCadangan',
+                         'autoReplyEnabled', 'replyInGroups', 'cooldownSeconds',
+                         'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // Per-user bot rules & menu buttons subcollection
+      match /rules/{ruleId} {
+        allow get: if isOwner(userId) && isValidId(ruleId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(ruleId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'trigger', 'buttonLabel', 'replyText',
+                           'matchType', 'enabled', 'sortOrder',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'trigger', 'buttonLabel', 'replyText',
+                           'matchType', 'enabled', 'sortOrder',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidBotRule(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(ruleId) &&
+                         isValidBotRule(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'trigger', 'buttonLabel', 'replyText',
+                           'matchType', 'enabled', 'sortOrder', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(ruleId);
+      }
+    }
+  }
+}

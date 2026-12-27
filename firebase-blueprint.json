@@ -1,0 +1,147 @@
+{
+  "entities": {
+    "BotConfig": {
+      "title": "BotConfig",
+      "description": "Konfigurasi utama bot WhatsApp milik pengguna untuk auto-reply Android dan export Baileys/Termux.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "UID Firebase Auth pemilik konfigurasi."
+        },
+        "botName": {
+          "type": "string",
+          "description": "Nama bot WhatsApp (1-60 karakter)."
+        },
+        "nomorBot": {
+          "type": "string",
+          "description": "Nomor WhatsApp bot format 62xxx untuk Pairing Code Baileys (opsional)."
+        },
+        "ownerNumber": {
+          "type": "string",
+          "description": "Nomor WhatsApp pemilik format 62xxx (opsional)."
+        },
+        "adminWa": {
+          "type": "string",
+          "description": "Nomor WhatsApp admin untuk menu bantuan (opsional)."
+        },
+        "welcome": {
+          "type": "string",
+          "description": "Pesan sambutan utama bot."
+        },
+        "helpText": {
+          "type": "string",
+          "description": "Pesan bantuan bot."
+        },
+        "tombol": {
+          "type": "boolean",
+          "description": "Aktifkan pengiriman tombol interaktif pada skrip Baileys."
+        },
+        "teksCadangan": {
+          "type": "boolean",
+          "description": "Selalu kirim menu teks berangka sebagai cadangan tombol."
+        },
+        "autoReplyEnabled": {
+          "type": "boolean",
+          "description": "Status aktif layanan auto-reply WhatsApp langsung dari ponsel."
+        },
+        "replyInGroups": {
+          "type": "boolean",
+          "description": "Izinkan auto-reply membalas pesan grup WhatsApp."
+        },
+        "cooldownSeconds": {
+          "type": "integer",
+          "description": "Jeda minimal antar balasan per kontak (1-60 detik)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembuatan dokumen (wajib FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembaruan terakhir (wajib FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "botName",
+        "tombol",
+        "teksCadangan",
+        "autoReplyEnabled",
+        "replyInGroups",
+        "cooldownSeconds",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BotRule": {
+      "title": "BotRule",
+      "description": "Aturan perintah dan tombol menu balasan otomatis WhatsApp.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "UID Firebase Auth pemilik aturan."
+        },
+        "trigger": {
+          "type": "string",
+          "description": "Kata kunci pemicu pesan masuk (contoh: info, harga, bantuan)."
+        },
+        "buttonLabel": {
+          "type": "string",
+          "description": "Label pendek untuk tombol & menu angka (1-30 karakter)."
+        },
+        "replyText": {
+          "type": "string",
+          "description": "Isi balasan WhatsApp otomatis."
+        },
+        "matchType": {
+          "type": "string",
+          "enum": ["exact", "contains", "menu"],
+          "description": "Mode pencocokan pesan masuk."
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Apakah aturan sedang aktif."
+        },
+        "sortOrder": {
+          "type": "integer",
+          "description": "Urutan tampilan aturan pada menu angka."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembuatan aturan (wajib FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembaruan aturan (wajib FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "trigger",
+        "buttonLabel",
+        "replyText",
+        "matchType",
+        "enabled",
+        "sortOrder",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/BotConfig" },
+      "description": "Konfigurasi utama bot WhatsApp per pengguna."
+    },
+    "/users/{userId}/rules/{ruleId}": {
+      "schema": { "$ref": "#/entities/BotRule" },
+      "description": "Daftar aturan perintah dan menu interaktif bot milik pengguna."
+    }
+  }
+}
