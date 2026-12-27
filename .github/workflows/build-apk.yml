@@ -37,10 +37,11 @@ jobs:
 
       - name: Prepare debug keystore
         run: |
-          if [ -f debug.keystore.base64 ]; then
+          if [ -s debug.keystore.base64 ]; then
             echo "Decoding debug.keystore.base64 (matches Firebase SHA-1)..."
             base64 -d debug.keystore.base64 > debug.keystore
-          elif [ ! -f debug.keystore ]; then
+          fi
+          if [ ! -s debug.keystore ]; then
             echo "Generating fallback debug.keystore..."
             keytool -genkeypair -v \
               -keystore debug.keystore \

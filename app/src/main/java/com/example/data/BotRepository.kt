@@ -21,6 +21,14 @@ class BotRepository(
 ) {
     private val auth = Firebase.auth
 
+    fun ensureRuntimeLoaded() {
+        BotRuntimeStore.ensureLoaded(appContext)
+    }
+
+    fun clearActivityLogs() {
+        BotRuntimeStore.clearLogs(appContext)
+    }
+
     private fun requireUserId(expectedUserId: String): String {
         val uid = auth.currentUser?.uid
             ?: throw IllegalStateException("Silakan masuk dengan Google terlebih dahulu.")

@@ -1,6 +1,5 @@
 package com.example.ui
 
-import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -24,13 +23,10 @@ import kotlinx.coroutines.launch
 class BotKuViewModel(
     private val repository: BotRepository,
     private val currentUserId: String,
-    appContext: Context,
 ) : ViewModel() {
 
-    private val context = appContext.applicationContext
-
     init {
-        BotRuntimeStore.ensureLoaded(context)
+        repository.ensureRuntimeLoaded()
         viewModelScope.launch {
             repository.ensureDefaultSetupIfEmpty(currentUserId)
                 .onSuccess { seeded ->
@@ -128,7 +124,7 @@ class BotKuViewModel(
     }
 
     fun clearActivityLogs() {
-        BotRuntimeStore.clearLogs(context)
+        repository.clearActivityLogs()
         _toastEvents.tryEmit("Riwayat balasan dibersihkan.")
     }
 

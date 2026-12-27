@@ -13,17 +13,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Rule
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Rule
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -61,10 +61,8 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.auth.signOutUser
 import com.example.data.BotConfig
 import com.example.data.BotRepository
-import com.example.data.BotRule
 import com.example.data.BotRuntimeStore
 import com.example.data.UiState
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import com.example.ui.AuthScreen
 import com.example.ui.BotKuViewModel
 import com.example.ui.ConfigScreen
@@ -147,7 +145,6 @@ private fun BotKuMainShell(
                 BotKuViewModel(
                     repository = BotRepository(db, app.applicationContext),
                     currentUserId = currentUserId,
-                    appContext = app.applicationContext,
                 )
             }
         }
@@ -186,7 +183,7 @@ private fun BotKuMainShell(
                 TopAppBar(
                     navigationIcon = {
                         if (showTermuxExport) {
-                            androidx.compose.material3.IconButton(
+                            IconButton(
                                 onClick = { showTermuxExport = false },
                                 modifier = Modifier.testTag("back_from_termux_button"),
                             ) {

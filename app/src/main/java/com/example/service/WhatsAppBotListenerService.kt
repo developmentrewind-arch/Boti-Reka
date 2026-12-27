@@ -18,12 +18,43 @@ import java.util.concurrent.ConcurrentHashMap
  * Real Android NotificationListenerService that listens to incoming
  * WhatsApp & WhatsApp Business notifications and sends genuine replies
  * using Android's RemoteInput notification action API.
+ *
+ * Designed for low battery/memory overhead:
+ * - Immediate early exit for non-WhatsApp, summary, and ongoing notifications.
+ * - Uses in-memory cached config/rules from BotRuntimeStore (zero disk I/O per message).
+ * - Bounded caches with periodic cleanup to prevent memory growth.
  */
 class WhatsAppBotListenerService : NotificationListenerService() {
 
     private val cooldownMap = ConcurrentHashMap<String, Long>()
-    private val lastMenuBySender = ConcurrentHashMap<String, List<BotRule>>()
+    private val lastMenuBySender = ConcurrentHashMap<String, CachedMenu>()
     private val recentProcessedKeys = ConcurrentHashMap<String, Long>()
+
+    private data class CachedMenu(
+        val rules: List<BotRule>,
+        val savedAtMillis: Long,
+    )
+
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        BotRuntimeStore.ensureLoaded(this)
+    }
+
+    override fun onListenerDisconnected() {
+        super.onListenerDisconnected()
+        clearCaches()
+    }
+
+    override fun onDestroy() {
+        clearCaches()
+        super.onDestroy()
+    }
+
+    private fun clearCaches() {
+        cooldownMap.clear()
+        lastMenuBySender.clear()
+        recentProcessedKeys.clear()
+    }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         sbn ?: return
@@ -32,12 +63,15 @@ class WhatsAppBotListenerService : NotificationListenerService() {
 
         val notification = sbn.notification ?: return
         if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
+        if ((notification.flags and Notification.FLAG_ONGOING_EVENT) != 0) return
 
         val config = BotRuntimeStore.loadConfig(this)
         if (!config.autoReplyEnabled) return
 
         val extras = notification.extras ?: return
-        val isGroup = extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, false)
+        val isGroup = (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P &&
+            extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, false)) ||
+            extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE) != null
         if (isGroup && !config.replyInGroups) return
 
         val sender = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
@@ -53,11 +87,9 @@ class WhatsAppBotListenerService : NotificationListenerService() {
         val dedupKey = "$pkg|$sender|$messageText|${notification.`when`}"
         val now = System.currentTimeMillis()
         val prevProcessed = recentProcessedKeys[dedupKey] ?: 0L
-        if (now - prevProcessed < 4_000L) return
+        if (now - prevProcessed < DEDUP_WINDOW_MS) return
         recentProcessedKeys[dedupKey] = now
-        if (recentProcessedKeys.size > 150) {
-            recentProcessedKeys.entries.removeIf { now - it.value > 60_000L }
-        }
+        pruneCachesIfNeeded(now)
 
         // Per-sender cooldown to prevent bot-vs-bot reply loops
         val senderKey = "$pkg|$sender"
@@ -65,12 +97,12 @@ class WhatsAppBotListenerService : NotificationListenerService() {
         val lastReplyTime = cooldownMap[senderKey] ?: 0L
         if (now - lastReplyTime < cooldownMs) return
 
-        val rules = BotRuntimeStore.loadRules(this).filter { it.enabled }.sortedBy { it.sortOrder }
-        val match = resolveReply(senderKey, messageText, config, rules) ?: return
+        val rules = BotRuntimeStore.loadRules(this).filter { it.enabled }
+        val match = resolveReply(senderKey, messageText, config, rules, now) ?: return
 
         val replyAction = findReplyAction(notification)
         if (replyAction == null) {
-            Log.w(TAG, "No RemoteInput action found for WhatsApp notification from $sender")
+            Log.w(TAG, "No RemoteInput action found for WhatsApp notification")
             BotRuntimeStore.appendLog(
                 context = this,
                 sender = sender,
@@ -87,9 +119,15 @@ class WhatsAppBotListenerService : NotificationListenerService() {
         val remoteInputs = replyAction.remoteInputs ?: return
         val replyIntent = Intent()
         val bundle = Bundle()
+        var populatedInput = false
         for (input in remoteInputs) {
-            bundle.putCharSequence(input.resultKey, match.replyText)
+            if (input.allowFreeFormInput) {
+                bundle.putCharSequence(input.resultKey, match.replyText)
+                populatedInput = true
+            }
         }
+        if (!populatedInput) return
+
         RemoteInput.addResultsToIntent(remoteInputs, replyIntent, bundle)
 
         try {
@@ -105,7 +143,7 @@ class WhatsAppBotListenerService : NotificationListenerService() {
                 succeeded = true,
             )
         } catch (e: PendingIntent.CanceledException) {
-            Log.e(TAG, "Failed to dispatch reply PendingIntent", e)
+            Log.w(TAG, "Reply PendingIntent expired before dispatch")
             BotRuntimeStore.appendLog(
                 context = this,
                 sender = sender,
@@ -131,18 +169,31 @@ class WhatsAppBotListenerService : NotificationListenerService() {
         }
     }
 
+    private fun pruneCachesIfNeeded(now: Long) {
+        if (recentProcessedKeys.size > MAX_CACHE_ENTRIES) {
+            recentProcessedKeys.entries.removeIf { now - it.value > DEDUP_RETENTION_MS }
+        }
+        if (cooldownMap.size > MAX_CACHE_ENTRIES) {
+            cooldownMap.entries.removeIf { now - it.value > COOLDOWN_RETENTION_MS }
+        }
+        if (lastMenuBySender.size > MAX_CACHE_ENTRIES) {
+            lastMenuBySender.entries.removeIf { now - it.value.savedAtMillis > MENU_RETENTION_MS }
+        }
+    }
+
     private fun resolveReply(
         senderKey: String,
         rawText: String,
         config: BotConfig,
         rules: List<BotRule>,
+        now: Long,
     ): ReplyMatch? {
         val clean = rawText.trim().lowercase()
         val menuRules = rules.filter { it.parsedMatchType == MatchType.MENU }
 
         // 1. Numeric fallback reply matching last menu sent to this sender
-        if (clean.matches(Regex("^\\d{1,2}$"))) {
-            val activeMenu = lastMenuBySender[senderKey] ?: menuRules
+        if (NUMERIC_REPLY_REGEX.matches(clean)) {
+            val activeMenu = lastMenuBySender[senderKey]?.rules ?: menuRules
             val idx = clean.toIntOrNull()?.minus(1) ?: -1
             if (idx in activeMenu.indices) {
                 val chosen = activeMenu[idx]
@@ -155,7 +206,7 @@ class WhatsAppBotListenerService : NotificationListenerService() {
 
         // 2. Built-in menu triggers
         if (clean in MENU_TRIGGERS) {
-            lastMenuBySender[senderKey] = menuRules
+            lastMenuBySender[senderKey] = CachedMenu(menuRules, now)
             val menuText = buildMenuText(config, menuRules)
             return ReplyMatch(replyText = menuText, label = "Menu Utama")
         }
@@ -206,7 +257,10 @@ class WhatsAppBotListenerService : NotificationListenerService() {
     private fun findReplyAction(notification: Notification): Notification.Action? {
         val actions = notification.actions ?: return null
         return actions.firstOrNull { action ->
-            !action.remoteInputs.isNullOrEmpty() && action.actionIntent != null
+            val inputs = action.remoteInputs
+            !inputs.isNullOrEmpty() &&
+                inputs.any { it.allowFreeFormInput } &&
+                action.actionIntent != null
         }
     }
 
@@ -215,13 +269,14 @@ class WhatsAppBotListenerService : NotificationListenerService() {
         val label: String,
     )
 
-    override fun onListenerConnected() {
-        super.onListenerConnected()
-        BotRuntimeStore.ensureLoaded(this)
-    }
-
     companion object {
         private const val TAG = "BotKuListener"
+        private const val DEDUP_WINDOW_MS = 4_000L
+        private const val DEDUP_RETENTION_MS = 60_000L
+        private const val COOLDOWN_RETENTION_MS = 3_600_000L
+        private const val MENU_RETENTION_MS = 3_600_000L
+        private const val MAX_CACHE_ENTRIES = 150
+        private val NUMERIC_REPLY_REGEX = Regex("^\\d{1,2}$")
         private val WHATSAPP_PACKAGES = setOf("com.whatsapp", "com.whatsapp.w4b")
         private val MENU_TRIGGERS = setOf(
             "menu", "start", "halo", "hai", "hi", "hello", "p", "tes", "test",

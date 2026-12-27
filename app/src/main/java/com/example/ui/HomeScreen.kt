@@ -600,13 +600,10 @@ private fun ActivityLogCard(log: BotActivityLog) {
 private fun isNotificationListenerEnabled(context: Context): Boolean =
     NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
 
-private fun isIgnoringBatteryOptimizations(context: Context): Boolean =
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-        val pm = context.getSystemService(PowerManager::class.java)
-        pm?.isIgnoringBatteryOptimizations(context.packageName) == true
-    } else {
-        true
-    }
+private fun isIgnoringBatteryOptimizations(context: Context): Boolean {
+    val pm = context.getSystemService(PowerManager::class.java)
+    return pm?.isIgnoringBatteryOptimizations(context.packageName) == true
+}
 
 private fun requestListenerRebind(context: Context) {
     try {
@@ -620,16 +617,18 @@ private fun requestListenerRebind(context: Context) {
 
 private fun isPackageInstalled(context: Context, packageName: String): Boolean =
     try {
-        context.packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
-        true
-    } catch (_: Exception) {
-        try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.packageManager.getPackageInfo(
+                packageName,
+                PackageManager.PackageInfoFlags.of(0)
+            )
+        } else {
             @Suppress("DEPRECATION")
             context.packageManager.getPackageInfo(packageName, 0)
-            true
-        } catch (_: Exception) {
-            false
         }
+        true
+    } catch (_: Exception) {
+        false
     }
 
 private fun openNotificationAccessSettings(context: Context) {

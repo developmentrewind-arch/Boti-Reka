@@ -11,8 +11,8 @@ import java.util.UUID
 
 /**
  * Local runtime cache bridging Firestore config/rules with the background
- * Android NotificationListenerService so real WhatsApp auto-replies execute
- * instantaneously even when the app UI is closed or offline.
+ * Android NotificationListenerService. Keeps config, rules, and logs in memory
+ * so incoming WhatsApp notifications trigger zero disk reads or JSON parsing.
  */
 object BotRuntimeStore {
     private const val PREFS_NAME = "botku_runtime_prefs"
@@ -25,20 +25,33 @@ object BotRuntimeStore {
     val logsFlow: StateFlow<List<BotActivityLog>> = _logsFlow.asStateFlow()
 
     @Volatile
-    private var loaded = false
+    private var logsLoaded = false
+
+    @Volatile
+    private var cachedConfig: BotConfig? = null
+
+    @Volatile
+    private var cachedRules: List<BotRule>? = null
 
     private fun prefs(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     @Synchronized
     fun ensureLoaded(context: Context) {
-        if (!loaded) {
+        if (!logsLoaded) {
             _logsFlow.value = readLogsInternal(context)
-            loaded = true
+            logsLoaded = true
+        }
+        if (cachedConfig == null) {
+            cachedConfig = readConfigInternal(context)
+        }
+        if (cachedRules == null) {
+            cachedRules = readRulesInternal(context)
         }
     }
 
     fun saveConfig(context: Context, config: BotConfig) {
+        cachedConfig = config
         val json = JSONObject().apply {
             put("botName", config.botName)
             put("nomorBot", config.nomorBot)
@@ -56,6 +69,13 @@ object BotRuntimeStore {
     }
 
     fun loadConfig(context: Context): BotConfig {
+        cachedConfig?.let { return it }
+        return synchronized(this) {
+            cachedConfig ?: readConfigInternal(context).also { cachedConfig = it }
+        }
+    }
+
+    private fun readConfigInternal(context: Context): BotConfig {
         val raw = prefs(context).getString(KEY_CONFIG, null) ?: return BotConfig()
         return try {
             val json = JSONObject(raw)
@@ -78,8 +98,10 @@ object BotRuntimeStore {
     }
 
     fun saveRules(context: Context, rules: List<BotRule>) {
+        val sorted = rules.sortedBy { it.sortOrder }
+        cachedRules = sorted
         val arr = JSONArray()
-        rules.sortedBy { it.sortOrder }.forEach { rule ->
+        sorted.forEach { rule ->
             arr.put(
                 JSONObject().apply {
                     put("id", rule.id)
@@ -96,6 +118,13 @@ object BotRuntimeStore {
     }
 
     fun loadRules(context: Context): List<BotRule> {
+        cachedRules?.let { return it }
+        return synchronized(this) {
+            cachedRules ?: readRulesInternal(context).also { cachedRules = it }
+        }
+    }
+
+    private fun readRulesInternal(context: Context): List<BotRule> {
         val raw = prefs(context).getString(KEY_RULES, null) ?: return emptyList()
         return try {
             val arr = JSONArray(raw)
@@ -131,6 +160,10 @@ object BotRuntimeStore {
         succeeded: Boolean,
         errorNote: String = "",
     ) {
+        if (!logsLoaded) {
+            _logsFlow.value = readLogsInternal(context)
+            logsLoaded = true
+        }
         val entry = BotActivityLog(
             id = UUID.randomUUID().toString(),
             sender = sender.take(80),
@@ -142,20 +175,22 @@ object BotRuntimeStore {
             errorNote = errorNote.take(200),
             timestampMillis = System.currentTimeMillis(),
         )
-        val updated = (listOf(entry) + readLogsInternal(context)).take(MAX_LOGS)
-        writeLogsInternal(context, updated)
+        val updated = (listOf(entry) + _logsFlow.value).take(MAX_LOGS)
         _logsFlow.value = updated
-        loaded = true
+        writeLogsInternal(context, updated)
     }
 
     @Synchronized
     fun clearLogs(context: Context) {
         prefs(context).edit().remove(KEY_LOGS).apply()
         _logsFlow.value = emptyList()
-        loaded = true
+        logsLoaded = true
     }
 
+    @Synchronized
     fun clearSessionCache(context: Context) {
+        cachedConfig = null
+        cachedRules = null
         prefs(context).edit()
             .remove(KEY_CONFIG)
             .remove(KEY_RULES)
